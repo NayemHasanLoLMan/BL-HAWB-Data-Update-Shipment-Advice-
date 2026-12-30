@@ -1,0 +1,103 @@
+{
+  "project_name": "BL-HAWB Shipment Advice Extraction & EpicOMS Section II RPA",
+  "project_id": "EPIC-RPA-BL-HAWB-001",
+  "azure": {
+    "deployment": "gpt-6.3-astra",
+    "endpoint_env_var": "AZURE_OPENAI_ENDPOINT",
+    "deployment_env_var": "AZURE_OPENAI_DEPLOYMENT",
+    "api_key_env_var": "AZURE_OPENAI_API_KEY",
+    "timeout_seconds": 120,
+    "max_workers": 4,
+    "max_chars_per_chunk": 45000,
+    "max_retries": 3,
+    "extra_prompt_rules": []
+  },
+  "paths": {
+    "input_dir": "INPUT",
+    "output_json": "Output/output.json",
+    "logs_dir": "Logs",
+    "screenshots_dir": "Logs/rpa_screenshots"
+  },
+  "sharepoint": {
+    "site_url": "https://epicdesignersltd.sharepoint.com/sites/CLAutomations",
+    "base_folder": "CnL Automations/BL & HAWB Data Update (Shipment Advice)",
+    "drive_name": "",
+    "timeout_seconds": 30,
+    "max_retries": 3,
+    "folders": {
+      "input": "Input",
+      "success": "Success",
+      "fail": "Fail",
+      "config_root": "Project Configuration",
+      "archive": "Project Configuration/Archive",
+      "logs": "Project Configuration/Logs",
+      "screenshots": "Project Configuration/Logs/rpa_screenshots",
+      "output": "Project Configuration/Output",
+      "monthly_report": "Project Configuration/MonthlyReport"
+    }
+  },
+  "watcher": {
+    "poll_interval_seconds": 10,
+    "stability_wait_seconds": 2.0,
+    "scan_existing_on_start": true,
+    "move_files": true,
+    "blank_only": false,
+    "rpa_retry_attempts": 2,
+    "session_idle_close_seconds": 120,
+    "estimated_minutes_saved_per_invoice": 5.0
+  },
+  "epicoms": {
+    "portal_url_env_var": "ERP_PORTAL_URL",
+    "username_env_var": "ERP_USERNAME",
+    "password_env_var": "ERP_PASSWORD",
+    "browser_channel": "chrome",
+    "headless": true,
+    "slow_mo_ms": 150,
+    "ignore_https_errors": true,
+    "capture_save_screenshot": true,
+    "timeout_ms": 60000,
+    "pages": {
+      "po_search": "WebFrmExportRelatedInformationSearch",
+      "invoice_register": "WebFrmExportInvoiceregister"
+    },
+    "selectors": {
+      "login": {
+        "username_input": "#MainContent_TextUserID",
+        "password_input": "#MainContent_TextPWD",
+        "site_select": "#MainContent_ddlSite",
+        "site_value": "ALL",
+        "login_button": "#MainContent_btnLogIn",
+        "error_indicator": ".alert, .error, [id*='lblMsg'], [id*='lblError']"
+      },
+      "po_search": {
+        "open_search_button": "#MainContent_btnEditInvOSDox",
+        "search_by_select": "#MainContent_ddlSearchBy",
+        "search_by_value": "ExportPO",
+        "value_input": "#MainContent_tbValue",
+        "view_button": "#MainContent_btnSearch",
+        "results_grid": "#MainContent_gvSearch"
+      },
+      "invoice_register": {
+        "edit_button": "#MainContent_btnEditInvReg",
+        "search_by_select": "#MainContent_ddlSearchBy",
+        "search_by_value": "ExportInvoiceNo",
+        "value_input": "#MainContent_tbValue",
+        "view_button": "#MainContent_btnSearch",
+        "results_grid": "#MainContent_gvSearch",
+        "section_ii_tab": "#MainContent_tabSectionII",
+        "save_button": "#MainContent_btnSaveInvReg",
+        "cancel_button": "#MainContent_btnCancelInvReg",
+        "save_error_indicator": "#linReturn, .alert-danger, .error, [id*='lblError']",
+        "section_ii_fields": {
+          "etd": "#MainContent_tbEtdCgpDate",
+          "feeder_vsl_voyage": "#MainContent_tbFeeder",
+          "mother_vsl_voyage": "#MainContent_tbMotherVsl",
+          "seal_number": "#MainContent_tbSeal",
+          "obl_number": "#MainContent_tbOblNo",
+          "hbl_fcr_number": "#MainContent_tbHblFcr",
+          "eta": "#MainContent_tbEtaDate"
+        }
+      }
+    }
+  }
+}
