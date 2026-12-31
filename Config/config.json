@@ -51,12 +51,13 @@
     "smtp_host": "smtp.office365.com",
     "smtp_port": 587,
     "use_tls": true,
+    "from_name": "EPIC BOT",
     "from_address": "epic.bot@epichk.com",
     "to_addresses": [
       "AlMasum@epicbd.com"
     ],
     "cc_addresses": [
-      "hasan.mahmood@epicbd.com"
+      "Hasan.Mahmood@Epicbd.com"
     ],
     "timeout_seconds": 20
   },

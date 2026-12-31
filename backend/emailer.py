@@ -1,5 +1,6 @@
 from datetime import datetime
 from email.message import EmailMessage
+from email.utils import formataddr
 import html
 import logging
 import smtplib
@@ -153,6 +154,7 @@ class SMTPEmailNotifier:
         self.host = (env.get("SMTP_HOST") or str(ecfg.get("smtp_host", "smtp.office365.com"))).strip()
         self.port = int(env.get("SMTP_PORT") or ecfg.get("smtp_port", 587))
         self.use_tls = str(env.get("SMTP_USE_TLS", ecfg.get("use_tls", True))).strip().lower() not in ("0", "false", "no")
+        self.from_name = (env.get("SMTP_FROM_NAME") or str(ecfg.get("from_name", ""))).strip()
         self.from_addr = (env.get("SMTP_FROM") or str(ecfg.get("from_address", "epic.bot@epichk.com"))).strip()
         self.username = (env.get("SMTP_USERNAME") or self.from_addr).strip()
         self.password = env.get("SMTP_PASSWORD", "").strip()
@@ -180,7 +182,7 @@ class SMTPEmailNotifier:
 
         msg = EmailMessage()
         msg["Subject"] = subject
-        msg["From"] = self.from_addr
+        msg["From"] = formataddr((self.from_name, self.from_addr)) if self.from_name else self.from_addr
         msg["To"] = ", ".join(recipients)
         if cc_recipients:
             msg["Cc"] = ", ".join(cc_recipients)
