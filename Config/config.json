@@ -23,7 +23,7 @@
     "base_folder": "CnL Automations/BL & HAWB Data Update (Shipment Advice)",
     "drive_name": "",
     "timeout_seconds": 30,
-    "max_retries": 3,
+    "max_retries": 5,
     "folders": {
       "input": "Input",
       "success": "Success",

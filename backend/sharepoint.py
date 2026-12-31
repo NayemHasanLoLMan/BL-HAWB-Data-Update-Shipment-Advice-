@@ -14,7 +14,7 @@ GRAPH_BASE = "https://graph.microsoft.com/v1.0"
 TOKEN_URL_TEMPLATE = "https://login.microsoftonline.com/{tenant_id}/oauth2/v2.0/token"
 SIMPLE_UPLOAD_LIMIT = 4 * 1024 * 1024  # Microsoft Graph simple PUT limit (4 MB)
 CHUNK_SIZE = 320 * 1024 * 10  # 3.2 MiB (Graph requires multiples of 320 KiB)
-RETRYABLE_STATUSES = {429, 500, 502, 503, 504}
+RETRYABLE_STATUSES = {423, 429, 500, 502, 503, 504}
 
 
 class SharePointError(RuntimeError):
@@ -23,6 +23,10 @@ class SharePointError(RuntimeError):
     def __init__(self, message: str, status_code: int | None = None) -> None:
         super().__init__(message)
         self.status_code = status_code
+
+
+class SharePointLockedError(SharePointError):
+    """HTTP 423 locked — file is temporarily open/locked in SharePoint or Excel."""
 
 
 class SharePointAuthError(SharePointError):
@@ -197,10 +201,11 @@ class SharePointClient:
                     continue
                 if exc.code in RETRYABLE_STATUSES and attempt < self.max_retries:
                     retry_after = exc.headers.get("Retry-After") if exc.headers else None
+                    default_wait = float(3 * attempt) if exc.code == 423 else float(2 ** (attempt - 1))
                     try:
-                        wait_s = float(retry_after) if retry_after else float(2 ** (attempt - 1))
+                        wait_s = float(retry_after) if retry_after else default_wait
                     except ValueError:
-                        wait_s = float(2 ** (attempt - 1))
+                        wait_s = default_wait
                     time.sleep(min(max(wait_s, 0.5), 30.0))
                     continue
 
@@ -214,6 +219,8 @@ class SharePointClient:
                     ) from exc
                 if exc.code == 404:
                     raise SharePointNotFoundError(f"SharePoint item not found (HTTP 404): {detail}", status_code=404) from exc
+                if exc.code == 423:
+                    raise SharePointLockedError(f"SharePoint item is locked (HTTP 423): {detail}", status_code=423) from exc
                 raise SharePointError(f"SharePoint Graph error (HTTP {exc.code}): {detail}", status_code=exc.code) from exc
             except (urllib.error.URLError, TimeoutError) as exc:
                 last_exc = exc

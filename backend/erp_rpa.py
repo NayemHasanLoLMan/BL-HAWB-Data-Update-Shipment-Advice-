@@ -9,6 +9,11 @@ class LoginRejectedError(RuntimeError):
     """Non-retryable EpicOMS login failure (prevents account lockout in watcher loops)."""
 
 
+def sanitize_portal_url(url: str) -> str:
+    # Strip any pasted ASP.NET cookieless session token /(S(...))/ so login always gets a fresh session.
+    return re.sub(r"/\(S\([^)]+\)\)/", "/", url.strip())
+
+
 def build_page_url(current_url: str, page_name: str) -> str:
     return f"{current_url.rsplit('/', 1)[0]}/{page_name}"
 
@@ -107,18 +112,25 @@ class ERPPortalSession:
             )
         )
         self._creds = (
-            env[self.erp_cfg["portal_url_env_var"]],
+            sanitize_portal_url(env[self.erp_cfg["portal_url_env_var"]]),
             env[self.erp_cfg["username_env_var"]],
             env[self.erp_cfg["password_env_var"]],
         )
         self.pw = sync_playwright().start()
         slow_mo = 0 if self.headless else int(self.erp_cfg.get("slow_mo_ms", 150))
-        # shortcut: ignores corporate self-signed TLS cert on data7.epicbd.com; trust corporate CA in OS store to remove
-        self.browser = self.pw.chromium.launch(
-            channel=self.erp_cfg.get("browser_channel", "chrome"),
-            headless=self.headless,
-            slow_mo=slow_mo,
-        )
+        # shortcut: ignores corporate self-signed TLS cert; trust corporate CA in OS store to remove
+        channel = (self.erp_cfg.get("browser_channel") or "").strip()
+        try:
+            self.browser = self.pw.chromium.launch(
+                **({"channel": channel} if channel else {}),
+                headless=self.headless,
+                slow_mo=slow_mo,
+            )
+        except Exception:
+            if not channel:
+                raise
+            # Fallback to Playwright's bundled Chromium (e.g., on Linux servers without system Chrome).
+            self.browser = self.pw.chromium.launch(headless=self.headless, slow_mo=slow_mo)
         context = self.browser.new_context(
             viewport={"width": 1366, "height": 850},
             ignore_https_errors=bool(self.erp_cfg.get("ignore_https_errors", True)),

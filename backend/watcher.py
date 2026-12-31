@@ -16,6 +16,7 @@ from backend.readers import SUPPORTED_EXTS, read_document
 from backend.sharepoint import (
     SharePointAuthError,
     SharePointClient,
+    SharePointLockedError,
     SharePointNotFoundError,
     SharePointPermissionError,
     create_sharepoint_client,
@@ -153,6 +154,7 @@ class SharePointWatcher:
 
         self.local_logs_dir = resolve_project_path(self.config.get("paths", {}).get("logs_dir", "Logs"))
         self.work_dir = self.local_logs_dir / ".sp_work"
+        self.reports_fallback_dir = self.local_logs_dir / "reports_fallback"
         self.status_path = self.local_logs_dir / "watcher_status.json"
         self.stop_file = self.local_logs_dir / "watcher.stop"
         self.local_logs_dir.mkdir(parents=True, exist_ok=True)
@@ -166,6 +168,8 @@ class SharePointWatcher:
         self._stop_requested = False
         self._seen_on_start: set[tuple[str, str, int]] = set()
         self._pending: dict[str, tuple[tuple[str, str, int], float]] = {}
+        # Tracks files already processed whose move hit HTTP 423 (locked in Excel/SharePoint) so we only retry the move.
+        self._deferred_moves: dict[str, tuple[tuple[str, str, int], str, str]] = {}
         self.stats = {"processed": 0, "succeeded": 0, "failed": 0, "invoices_ok": 0}
         self._logger = self._setup_logger()
 
@@ -216,6 +220,7 @@ class SharePointWatcher:
             "mode": "LIVE_BLANK_ONLY" if self.blank_only else "LIVE",
             "updated_at": _utc_now(),
             "stats": dict(self.stats),
+            "deferred_moves": len(self._deferred_moves),
             "last_file": last_file,
             "last_error": last_error,
         }
@@ -244,6 +249,18 @@ class SharePointWatcher:
             self._logger.info("Closing idle EpicOMS browser session after %.0fs.", self.idle_close_seconds)
             self._close_erp_session()
 
+    def _flush_deferred_moves(self) -> None:
+        for rel_path, (_, dest_folder, filename) in list(self._deferred_moves.items()):
+            try:
+                target_rel = self.sp.unique_remote_path(dest_folder, filename)
+                moved = self.sp.move_item(rel_path, dest_folder, new_name=Path(target_rel).name)
+                self._deferred_moves.pop(rel_path, None)
+                self._logger.info("Completed deferred move: %s -> %s", rel_path, moved["path"])
+            except SharePointNotFoundError:
+                self._deferred_moves.pop(rel_path, None)
+            except SharePointLockedError:
+                self._logger.warning("Deferred move still locked (HTTP 423): %s (will retry next poll)", rel_path)
+
     def _collect_ready_files(self, now: float | None = None) -> list[dict[str, Any]]:
         now = time.monotonic() if now is None else now
         items = self.sp.list_files(self.input_folder, exts=SUPPORTED_EXTS, recursive=True)
@@ -256,6 +273,9 @@ class SharePointWatcher:
         for it in items:
             fp = self._fingerprint(it)
             if fp in self._seen_on_start:
+                continue
+            deferred = self._deferred_moves.get(it["path"])
+            if deferred and deferred[0] == fp:
                 continue
             prev = self._pending.get(it["path"])
             if prev is None or prev[0] != fp:
@@ -324,6 +344,15 @@ class SharePointWatcher:
                     time.sleep(2.0)
         return {"invoice_number": inv, "status": "error", "updated": {}, "error": last_err}
 
+    def _upload_csv_safe(self, remote_path: str, data: bytes, local_fallback_name: str) -> None:
+        try:
+            self.sp.upload_bytes(remote_path, data, content_type="text/csv")
+        except SharePointLockedError as exc:
+            self.reports_fallback_dir.mkdir(parents=True, exist_ok=True)
+            fallback = self.reports_fallback_dir / local_fallback_name
+            fallback.write_bytes(data)
+            self._logger.warning("SharePoint CSV locked (%s); saved fallback copy to %s", exc, fallback)
+
     def _append_remote_reports(
         self,
         item_name: str,
@@ -360,7 +389,7 @@ class SharePointWatcher:
                 "reason": reason,
             },
         )
-        self.sp.upload_bytes(report_csv_path, updated_csv, content_type="text/csv")
+        self._upload_csv_safe(report_csv_path, updated_csv, "pipeline_report.csv")
 
         monthly_csv_path = join_rel_path(self.monthly_folder, "monthly_summary.csv")
         try:
@@ -375,11 +404,12 @@ class SharePointWatcher:
             invoices_ok=invoices_ok,
             minutes_per_invoice=self.minutes_per_invoice,
         )
-        self.sp.upload_bytes(monthly_csv_path, updated_monthly, content_type="text/csv")
+        self._upload_csv_safe(monthly_csv_path, updated_monthly, "monthly_summary.csv")
 
     def process_item(self, item: dict[str, Any], az_env: dict[str, str]) -> dict[str, Any]:
         rel_path = item["path"]
         filename = item["name"]
+        fp = self._fingerprint(item)
         stamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
         local_file = self.work_dir / f"{stamp}_{filename}"
         local_shot_dir = (self.work_dir / f"shots_{stamp}") if self.capture_save_screenshot else None
@@ -434,12 +464,14 @@ class SharePointWatcher:
                 self._erp_last_used = time.monotonic()
 
             total_inv = len(data.get("invoices", {}))
-            if total_inv > 0 and invoices_error == 0 and invoices_not_found == 0:
+            if invoices_ok > 0 and invoices_error == 0:
                 outcome = "success"
+                if invoices_not_found > 0:
+                    reason = f"ok={invoices_ok}, external_or_not_found={invoices_not_found}"
             elif total_inv == 0:
                 reason = "no_invoices_resolved"
             else:
-                reason = f"not_found={invoices_not_found}, errors={invoices_error}"
+                reason = f"ok={invoices_ok}, not_found={invoices_not_found}, errors={invoices_error}"
         except LoginRejectedError:
             self._close_erp_session()
             raise
@@ -466,9 +498,19 @@ class SharePointWatcher:
         dest_folder = self.success_folder if outcome == "success" else self.fail_folder
         dest_path = rel_path
         if self.move_files:
-            target_rel = self.sp.unique_remote_path(dest_folder, filename)
-            moved = self.sp.move_item(rel_path, dest_folder, new_name=Path(target_rel).name)
-            dest_path = moved["path"]
+            try:
+                target_rel = self.sp.unique_remote_path(dest_folder, filename)
+                moved = self.sp.move_item(rel_path, dest_folder, new_name=Path(target_rel).name)
+                dest_path = moved["path"]
+            except SharePointNotFoundError:
+                self._logger.warning("Source file %s was already moved out of Input/ by another process.", rel_path)
+            except SharePointLockedError:
+                self._deferred_moves[rel_path] = (fp, dest_folder, filename)
+                self._logger.warning(
+                    "Source file %s is locked (HTTP 423); deferred move to %s without reprocessing.",
+                    rel_path,
+                    dest_folder,
+                )
 
         self._append_remote_reports(
             item_name=filename,
@@ -495,6 +537,7 @@ class SharePointWatcher:
         az_env = load_env(required=(az["endpoint_env_var"], az["deployment_env_var"], az["api_key_env_var"]))
         self.ensure_sharepoint_layout()
         try:
+            self._flush_deferred_moves()
             ready = self._collect_ready_files()
             if not ready and self._pending and self.stability_wait > 0:
                 time.sleep(self.stability_wait + 0.1)
@@ -534,6 +577,7 @@ class SharePointWatcher:
         try:
             while not self._stop_requested and not self.stop_file.exists():
                 try:
+                    self._flush_deferred_moves()
                     for item in self._collect_ready_files():
                         if self._stop_requested or self.stop_file.exists():
                             break
