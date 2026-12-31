@@ -10,6 +10,7 @@ import signal
 import time
 from typing import Any
 
+from backend.emailer import SMTPEmailNotifier
 from backend.erp_rpa import ERPPortalSession, LoginRejectedError, build_page_url
 from backend.extractor import build_output, extract_with_gpt, load_config, load_env, resolve_project_path
 from backend.readers import SUPPORTED_EXTS, read_document
@@ -161,6 +162,7 @@ class SharePointWatcher:
         self.work_dir.mkdir(parents=True, exist_ok=True)
 
         self.sp = sharepoint or create_sharepoint_client(self.config)
+        self.emailer = SMTPEmailNotifier(config=self.config)
         self._erp_factory = erp_session_factory or (lambda: ERPPortalSession(config=self.config, headless=self.headless))
         self._erp_session: ERPPortalSession | None = None
         self._erp_last_used: float = 0.0
@@ -528,6 +530,13 @@ class SharePointWatcher:
         self.stats["processed"] += 1
         self.stats["succeeded" if outcome == "success" else "failed"] += 1
         self.stats["invoices_ok"] += invoices_ok
+        self.emailer.notify_completed(
+            filename=filename,
+            outcome=outcome,
+            dest_folder=dest_folder,
+            data=data,
+            reason=reason,
+        )
         self._logger.info("Finished %s -> [%s] dest=%s (%s)", filename, outcome.upper(), dest_path, reason or "ok")
         self._write_status("RUNNING", last_file=filename, last_error="" if outcome == "success" else reason)
         return {"source_file": filename, "outcome": outcome, "dest_path": dest_path, "report_json_path": report_json_path}

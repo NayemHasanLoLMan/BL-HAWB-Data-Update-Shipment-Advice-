@@ -12,7 +12,8 @@ Production pipeline that extracts Invoice numbers, PO numbers, LOT groups, and a
 | `backend/extractor.py` | Parallel Azure OpenAI extraction (text + vision, auto-chunking, retry backoff), date/LOT normalization & validation, SHA-256 duplicate skip, and invoice-keyed JSON builder. |
 | `backend/erp_rpa.py` | Headless Chrome Playwright session (`ERPPortalSession`) for OCSF login, session expiry recovery, cookieless `(S(...))` URL handling, single-PO-per-LOT lookup with fallback, format-insensitive Section II diff/save (`--blank-only` supported), save-error verification, and evidence screenshot capture. |
 | `backend/sharepoint.py` | Stdlib Microsoft Graph API client for SharePoint document libraries (token refresh, retry including HTTP 423 locks, folder creation, upload/download/move). |
-| `backend/watcher.py` | Production SharePoint watcher: polls `Input/`, archives to `Project Configuration/Archive/`, runs extract → PO lookup → live Section II save with transient retry, uploads reports & screenshots under `Project Configuration/`, and routes files to `Success/` or `Fail/`. |
+| `backend/emailer.py` | Stdlib SMTP completion alert email (`epic.bot@epichk.com`) grouped by updated vs not-found POs. |
+| `backend/watcher.py` | Production SharePoint watcher: polls `Input/`, archives to `Project Configuration/Archive/`, runs extract → PO lookup → live Section II save with transient retry, uploads reports & screenshots under `Project Configuration/`, sends completion email alert, and routes files to `Success/` or `Fail/`. |
 | `scripts/` | Windows production background scripts (`start_background.ps1`, `stop_background.ps1`, `status_background.ps1`, `install_startup.ps1`). |
 | `pipeline.py` | Unified CLI for `sp-check`, `watch`, `extract`, `resolve-po`, `fill`, `login`, or `all`. |
 | `INPUT/` | Local input folder for manual CLI runs (flat or organized in subfolders). |
@@ -53,6 +54,7 @@ Copy-Item .env.example .env
 ```powershell
 # 1. Verify SharePoint access and ensure the SharePoint folder structure exists
 .\.venv\Scripts\python.exe pipeline.py sp-check
+.\.venv\Scripts\python.exe pipeline.py test-email --to hasan.mahmood@epicbd.com
 
 # 2. Start / inspect / stop the live background SharePoint watcher
 .\scripts\start_background.ps1                 # Starts live headless watcher (add -BlankOnly to only fill empty ERP fields)

@@ -3,6 +3,7 @@ import json
 from pathlib import Path
 import sys
 
+from backend.emailer import SMTPEmailNotifier, build_completion_email
 from backend.erp_rpa import ERPPortalSession, build_page_url
 from backend.extractor import load_config, resolve_project_path, run_extraction
 from backend.sharepoint import create_sharepoint_client
@@ -102,7 +103,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="BL-HAWB extraction, EpicOMS Section II RPA & SharePoint watcher")
     parser.add_argument(
         "step",
-        choices=["extract", "resolve-po", "fill", "login", "all", "sp-check", "watch"],
+        choices=["extract", "resolve-po", "fill", "login", "all", "sp-check", "watch", "test-email"],
         help="Pipeline stage to execute",
     )
     parser.add_argument("--target", help="Single file or folder for `extract`/`all` (defaults to Config input_dir)")
@@ -113,10 +114,54 @@ def main() -> None:
     parser.add_argument("--headed", action="store_true", help="Show Chrome window instead of running headless")
     parser.add_argument("--close", action="store_true", help="Close Chrome automatically when finished in --headed mode")
     parser.add_argument("--once", action="store_true", help="For `watch`: process current SharePoint Input/ files once and exit")
+    parser.add_argument("--to", help="Override To recipient(s) for `test-email` (comma-separated)")
+    parser.add_argument("--cc", help="Override Cc recipient(s) for `test-email` (comma-separated)")
     args = parser.parse_args()
 
     cfg = load_config()
     headless = False if args.headed else bool(cfg["epicoms"].get("headless", True))
+
+    if args.step == "test-email":
+        emailer = SMTPEmailNotifier(cfg)
+        recipients = [a.strip() for a in args.to.replace(";", ",").split(",") if a.strip()] if args.to else emailer.to_addrs
+        cc_list = [a.strip() for a in args.cc.replace(";", ",").split(",") if a.strip()] if args.cc else emailer.cc_addrs
+        sample_data = {
+            "invoices": {
+                "G2350UQ26TOR4308": {
+                    "lot": "308",
+                    "po_numbers": ["D1727-492813-002-01", "D1727-491739-002-01"],
+                    "rpa_status": "saved",
+                    "erp_before": {"etd": "", "seal_number": "ML-BD0342260"},
+                    "rpa_updates": {"etd": "31-Dec-2026", "seal_number": "ML-BD0342267"},
+                },
+                "G2421UQ26TOR4307": {
+                    "lot": "307",
+                    "po_numbers": ["D1727-490945-001-01"],
+                    "rpa_status": "already_matches",
+                    "erp_before": {},
+                    "rpa_updates": {},
+                },
+                "PKL262700152": {
+                    "lot": "152",
+                    "po_numbers": ["D1727-489934-015-01"],
+                    "rpa_status": "not_found",
+                },
+            },
+            "unresolved": [
+                {"lot": "99", "po_numbers": ["450209999900100"], "reason": "not_found_in_erp"},
+            ],
+        }
+        subj, plain, html_body = build_completion_email(
+            filename="TEST_LA-4845_ETD_31-12-2026_TORONTO.xlsx",
+            outcome="success",
+            dest_folder="Success",
+            data=sample_data,
+            reason="Test completion alert (sample data)",
+        )
+        emailer.send_email(subj, plain, html_body, to_addrs=recipients, cc_addrs=cc_list)
+        cc_note = f" (cc: {', '.join(cc_list)})" if cc_list else ""
+        print(f"Test email sent from {emailer.from_addr} to {', '.join(recipients)}{cc_note} via {emailer.host}:{emailer.port}", flush=True)
+        return
 
     if args.step == "sp-check":
         sp = create_sharepoint_client(cfg)
